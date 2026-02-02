@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SOL-USDC Price Engine</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-primary: #0a0a0f;
+      --bg-secondary: #12121a;
+      --bg-card: #1a1a25;
+      --border: #2a2a3a;
+      --text-primary: #ffffff;
+      --text-secondary: #8888aa;
+      --accent-green: #00ff88;
+      --accent-red: #ff4466;
+      --accent-blue: #4488ff;
+      --accent-purple: #aa66ff;
+      --accent-orange: #ff8844;
+      --accent-cyan: #00ddff;
+      --accent-yellow: #ffdd00;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: 'Inter', -apple-system, sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .container { max-width: 1600px; margin: 0 auto; }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .logo { display: flex; align-items: center; gap: 15px; }
+    .logo-icon {
+      width: 48px; height: 48px;
+      background: linear-gradient(135deg, var(--accent-purple), var(--accent-blue));
+      border-radius: 12px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 22px;
+    }
+    .logo h1 { font-size: 22px; font-weight: 700; }
+    .logo span { color: var(--text-secondary); font-size: 13px; }
+
+    .status {
+      display: flex; align-items: center; gap: 10px;
+      font-family: 'JetBrains Mono', monospace; font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .status-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--accent-green);
+      animation: pulse 1s infinite;
+    }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+    /* Best Prices */
+    .best-prices {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .best-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      position: relative;
+    }
+    .best-card::before {
+      content: ''; position: absolute;
+      top: 0; left: 0; right: 0; height: 2px;
+    }
+    .best-card.buy::before { background: var(--accent-green); }
+    .best-card.sell::before { background: var(--accent-red); }
+    .best-card.arb::before { background: linear-gradient(90deg, var(--accent-orange), var(--accent-yellow)); }
+
+    .best-label { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-secondary); margin-bottom: 8px; }
+    .best-exchange { font-size: 15px; font-weight: 600; margin-bottom: 4px; display: flex; justify-content: space-between; }
+    .best-exchange .type { font-size: 10px; padding: 2px 8px; border-radius: 10px; background: var(--bg-secondary); color: var(--text-secondary); }
+    .best-price { font-family: 'JetBrains Mono', monospace; font-size: 28px; font-weight: 700; }
+    .best-card.buy .best-price { color: var(--accent-green); }
+    .best-card.sell .best-price { color: var(--accent-red); }
+    .best-card.arb .best-price { color: var(--accent-orange); }
+    .arb-detail { font-size: 12px; color: var(--text-secondary); margin-top: 8px; }
+    .arb-flow { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 11px; }
+    .arb-flow span { padding: 4px 10px; background: var(--bg-secondary); border-radius: 6px; }
+    .arb-flow .arrow { background: none; color: var(--accent-orange); }
+
+    /* Chart Section */
+    .chart-section {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 24px;
+    }
+    .chart-header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 16px;
+    }
+    .chart-title { font-size: 14px; font-weight: 600; }
+    .chart-legend { display: flex; gap: 16px; flex-wrap: wrap; }
+    .legend-item { display: flex; align-items: center; gap: 6px; font-size: 11px; cursor: pointer; opacity: 0.9; }
+    .legend-item:hover { opacity: 1; }
+    .legend-item.hidden { opacity: 0.3; }
+    .legend-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .chart-container { height: 300px; position: relative; }
+
+    /* Spread Chart */
+    .spread-section {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .spread-chart {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .spread-chart .chart-container { height: 200px; }
+
+    /* Price Tables */
+    .tables-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+    }
+
+    .price-table {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .table-header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .table-title { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .badge { font-size: 10px; padding: 2px 8px; border-radius: 6px; font-weight: 500; }
+    .badge.cex { background: rgba(68, 136, 255, 0.2); color: var(--accent-blue); }
+    .badge.dex { background: rgba(170, 102, 255, 0.2); color: var(--accent-purple); }
+
+    .price-row {
+      display: grid;
+      grid-template-columns: 120px 1fr 1fr 1fr 60px;
+      padding: 12px 20px;
+      align-items: center;
+      font-size: 13px;
+      transition: background 0.15s;
+    }
+    .price-row:hover { background: var(--bg-secondary); }
+    .price-row.header {
+      font-size: 10px; text-transform: uppercase;
+      letter-spacing: 0.5px; color: var(--text-secondary);
+      padding: 8px 20px;
+    }
+    .exchange-name { font-weight: 500; display: flex; align-items: center; gap: 8px; }
+    .exchange-icon { font-size: 16px; }
+    .price-value { font-family: 'JetBrains Mono', monospace; }
+    .price-value.bid { color: var(--accent-green); }
+    .price-value.ask { color: var(--accent-red); }
+    .spread { color: var(--text-secondary); font-family: 'JetBrains Mono', monospace; font-size: 11px; }
+    .price-row.best-buy { background: rgba(0, 255, 136, 0.08); border-left: 2px solid var(--accent-green); }
+    .price-row.best-sell { background: rgba(255, 68, 102, 0.08); border-left: 2px solid var(--accent-red); }
+
+    .no-data { padding: 40px; text-align: center; color: var(--text-secondary); }
+
+    footer {
+      margin-top: 30px; padding-top: 16px;
+      border-top: 1px solid var(--border);
+      text-align: center; color: var(--text-secondary); font-size: 12px;
+    }
+
+    @media (max-width: 1200px) {
+      .best-prices { grid-template-columns: 1fr; }
+      .spread-section { grid-template-columns: 1fr; }
+      .tables-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="logo">
+        <div class="logo-icon">◎</div>
+        <div>
+          <h1>SOL-USDC Price Engine</h1>
+          <span>Real-time CEX & DEX Comparison • 1s updates</span>
+        </div>
+      </div>
+      <div class="status">
+        <div class="status-dot" id="statusDot"></div>
+        <span id="lastUpdate">Connecting...</span>
+      </div>
+    </header>
+
+    <div class="best-prices">
+      <div class="best-card buy">
+        <div class="best-label">🟢 Best BUY Price</div>
+        <div class="best-exchange"><span id="bestBuyExchange">-</span><span class="type" id="bestBuyType">-</span></div>
+        <div class="best-price" id="bestBuyPrice">-</div>
+      </div>
+      <div class="best-card sell">
+        <div class="best-label">🔴 Best SELL Price</div>
+        <div class="best-exchange"><span id="bestSellExchange">-</span><span class="type" id="bestSellType">-</span></div>
+        <div class="best-price" id="bestSellPrice">-</div>
+      </div>
+      <div class="best-card arb" id="arbCard" style="display: none;">
+        <div class="best-label">⚡ Arbitrage Opportunity</div>
+        <div class="best-price" id="arbProfit">-</div>
+        <div class="arb-detail" id="arbDetail">-</div>
+        <div class="arb-flow">
+          <span id="arbBuy">-</span>
+          <span class="arrow">→</span>
+          <span id="arbSell">-</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="chart-section">
+      <div class="chart-header">
+        <div class="chart-title">📈 Live Price Chart (Last 2 Minutes)</div>
+        <div class="chart-legend" id="chartLegend"></div>
+      </div>
+      <div class="chart-container">
+        <canvas id="priceChart"></canvas>
+      </div>
+    </div>
+
+    <div class="spread-section">
+      <div class="spread-chart">
+        <div class="chart-header">
+          <div class="chart-title">📊 Price Spread by Exchange</div>
+        </div>
+        <div class="chart-container">
+          <canvas id="spreadChart"></canvas>
+        </div>
+      </div>
+      <div class="spread-chart">
+        <div class="chart-header">
+          <div class="chart-title">🎯 Price Deviation from Average</div>
+        </div>
+        <div class="chart-container">
+          <canvas id="deviationChart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="tables-grid">
+      <div class="price-table">
+        <div class="table-header">
+          <div class="table-title">Centralized Exchanges <span class="badge cex">CEX</span></div>
+        </div>
+        <div class="price-row header">
+          <div>Exchange</div><div>Bid</div><div>Ask</div><div>Mid</div><div>Spread</div>
+        </div>
+        <div id="cexPrices"><div class="no-data">Loading...</div></div>
+      </div>
+      <div class="price-table">
+        <div class="table-header">
+          <div class="table-title">Decentralized Exchanges <span class="badge dex">DEX</span></div>
+        </div>
+        <div class="price-row header">
+          <div>Protocol</div><div>Bid</div><div>Ask</div><div>Mid</div><div>Spread</div>
+        </div>
+        <div id="dexPrices"><div class="no-data">Loading...</div></div>
+      </div>
+    </div>
+
+    <footer>⚡ Updates every 1 second via WebSocket</footer>
+  </div>
+
+  <script>
+    const exchangeColors = {
+      'Binance': '#F0B90B',
+      'Bybit': '#F7A600',
+      'OKX': '#FFFFFF',
+      'Kraken': '#5741D9',
+      'Gate.io': '#17E6A1',
+      'KuCoin': '#23AF91',
+      'MEXC': '#1972E2',
+      'HTX': '#1F69FF',
+      'Raydium': '#8B5CF6',
+      'Jupiter': '#00D18C',
+      'Orca': '#FFD15C'
+    };
+
+    const exchangeIcons = {
+      'Binance': '🟡', 'Bybit': '🔶', 'OKX': '⬛', 'Kraken': '🐙',
+      'Gate.io': '🚪', 'KuCoin': '🟢', 'MEXC': '🔵', 'HTX': '💙',
+      'Raydium': '💜', 'Jupiter': '🪐', 'Orca': '🐋'
+    };
+
+    let priceChart, spreadChart, deviationChart;
+    let hiddenDatasets = new Set();
+
+    // Initialize Charts
+    function initCharts() {
+      const chartOptions = {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 0 },
+        interaction: { intersect: false, mode: 'index' },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#1a1a25',
+            borderColor: '#2a2a3a',
+            borderWidth: 1,
+            titleFont: { family: 'Inter' },
+            bodyFont: { family: 'JetBrains Mono', size: 11 },
+            padding: 10,
+            callbacks: {
+              label: ctx => `${ctx.dataset.label}: $${ctx.raw?.toFixed(4) || '-'}`
+            }
+          }
+        },
+        scales: {
+          x: {
+            type: 'time',
+            time: { unit: 'second', displayFormats: { second: 'HH:mm:ss' } },
+            grid: { color: '#2a2a3a' },
+            ticks: { color: '#8888aa', font: { size: 10 } }
+          },
+          y: {
+            grid: { color: '#2a2a3a' },
+            ticks: {
+              color: '#8888aa',
+              font: { family: 'JetBrains Mono', size: 10 },
+              callback: v => '$' + v.toFixed(2)
+            }
+          }
+        }
+      };
+
+      priceChart = new Chart(document.getElementById('priceChart'), {
+        type: 'line',
+        data: { datasets: [] },
+        options: chartOptions
+      });
+
+      spreadChart = new Chart(document.getElementById('spreadChart'), {
+        type: 'bar',
+        data: { labels: [], datasets: [{ data: [], backgroundColor: [] }] },
+        options: {
+          ...chartOptions,
+          indexAxis: 'y',
+          scales: {
+            x: { grid: { color: '#2a2a3a' }, ticks: { color: '#8888aa', callback: v => v.toFixed(3) + '%' } },
+            y: { grid: { display: false }, ticks: { color: '#8888aa', font: { size: 11 } } }
+          },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => ctx.raw.toFixed(4) + '%' } } }
+        }
+      });
+
+      deviationChart = new Chart(document.getElementById('deviationChart'), {
+        type: 'bar',
+        data: { labels: [], datasets: [{ data: [], backgroundColor: [] }] },
+        options: {
+          ...chartOptions,
+          indexAxis: 'y',
+          scales: {
+            x: { grid: { color: '#2a2a3a' }, ticks: { color: '#8888aa', callback: v => (v > 0 ? '+' : '') + v.toFixed(3) + '%' } },
+            y: { grid: { display: false }, ticks: { color: '#8888aa', font: { size: 11 } } }
+          },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: ctx => (ctx.raw > 0 ? '+' : '') + ctx.raw.toFixed(4) + '%' } } }
+        }
+      });
+    }
+
+    // Update Price Chart
+    function updatePriceChart(history) {
+      if (!history || !history.timestamps || history.timestamps.length === 0) return;
+
+      const datasets = [];
+      const legendHtml = [];
+
+      Object.entries(history.exchanges).forEach(([name, prices]) => {
+        const color = exchangeColors[name] || '#888888';
+        const isHidden = hiddenDatasets.has(name);
+        
+        datasets.push({
+          label: name,
+          data: history.timestamps.map((t, i) => ({ x: t, y: prices[i] })),
+          borderColor: color,
+          backgroundColor: color + '20',
+          borderWidth: 1.5,
+          pointRadius: 0,
+          tension: 0.3,
+          hidden: isHidden
+        });
+
+        legendHtml.push(`
+          <div class="legend-item ${isHidden ? 'hidden' : ''}" onclick="toggleDataset('${name}')">
+            <div class="legend-dot" style="background: ${color}"></div>
+            <span>${name}</span>
+          </div>
+        `);
+      });
+
+      priceChart.data.datasets = datasets;
+      priceChart.update('none');
+      document.getElementById('chartLegend').innerHTML = legendHtml.join('');
+    }
+
+    // Toggle dataset visibility
+    window.toggleDataset = function(name) {
+      if (hiddenDatasets.has(name)) {
+        hiddenDatasets.delete(name);
+      } else {
+        hiddenDatasets.add(name);
+      }
+    };
+
+    // Update Spread & Deviation Charts
+    function updateBarCharts(cex, dex) {
+      const all = { ...cex, ...dex };
+      const labels = [], spreads = [], colors = [], deviations = [], devColors = [];
+      
+      const prices = Object.values(all).filter(d => d && d.mid).map(d => d.mid);
+      const avgPrice = prices.reduce((a, b) => a + b, 0) / prices.length;
+
+      Object.entries(all).forEach(([name, data]) => {
+        if (!data || !data.bid || !data.ask) return;
+        const spread = ((data.ask - data.bid) / data.mid) * 100;
+        const deviation = ((data.mid - avgPrice) / avgPrice) * 100;
+        
+        labels.push(name);
+        spreads.push(spread);
+        colors.push(exchangeColors[name] || '#888888');
+        deviations.push(deviation);
+        devColors.push(deviation >= 0 ? '#00ff88' : '#ff4466');
+      });
+
+      spreadChart.data.labels = labels;
+      spreadChart.data.datasets[0].data = spreads;
+      spreadChart.data.datasets[0].backgroundColor = colors;
+      spreadChart.update('none');
+
+      deviationChart.data.labels = labels;
+      deviationChart.data.datasets[0].data = deviations;
+      deviationChart.data.datasets[0].backgroundColor = devColors;
+      deviationChart.update('none');
+    }
+
+    // Format price
+    const formatPrice = p => p ? '$' + p.toFixed(4) : '-';
+
+    // Update UI
+    function updateUI(data) {
+      document.getElementById('lastUpdate').textContent = 
+        data.lastUpdate ? `Live • ${new Date(data.lastUpdate).toLocaleTimeString()}` : 'Updating...';
+
+      if (data.bestBuy) {
+        document.getElementById('bestBuyExchange').textContent = data.bestBuy.exchange;
+        document.getElementById('bestBuyPrice').textContent = formatPrice(data.bestBuy.ask);
+        document.getElementById('bestBuyType').textContent = data.bestBuy.type;
+      }
+
+      if (data.bestSell) {
+        document.getElementById('bestSellExchange').textContent = data.bestSell.exchange;
+        document.getElementById('bestSellPrice').textContent = formatPrice(data.bestSell.bid);
+        document.getElementById('bestSellType').textContent = data.bestSell.type;
+      }
+
+      const arbCard = document.getElementById('arbCard');
+      if (data.arbitrage) {
+        arbCard.style.display = 'block';
+        document.getElementById('arbProfit').textContent = `+${data.arbitrage.profit}%`;
+        document.getElementById('arbDetail').textContent = `$${data.arbitrage.profitUsd} per SOL`;
+        document.getElementById('arbBuy').textContent = `${data.arbitrage.buyAt} @ $${parseFloat(data.arbitrage.buyPrice).toFixed(2)}`;
+        document.getElementById('arbSell').textContent = `${data.arbitrage.sellAt} @ $${parseFloat(data.arbitrage.sellPrice).toFixed(2)}`;
+      } else {
+        arbCard.style.display = 'none';
+      }
+
+      updatePriceTable('cexPrices', data.cex, data.bestBuy, data.bestSell);
+      updatePriceTable('dexPrices', data.dex, data.bestBuy, data.bestSell);
+      updatePriceChart(data.history);
+      updateBarCharts(data.cex, data.dex);
+    }
+
+    function updatePriceTable(id, prices, bestBuy, bestSell) {
+      const container = document.getElementById(id);
+      if (!prices || Object.keys(prices).length === 0) {
+        container.innerHTML = '<div class="no-data">No data</div>';
+        return;
+      }
+
+      const sorted = Object.entries(prices).filter(([_, d]) => d && d.mid).sort((a, b) => a[1].mid - b[1].mid);
+      
+      container.innerHTML = sorted.map(([name, data]) => {
+        const spread = ((data.ask - data.bid) / data.mid * 100).toFixed(3);
+        const isBestBuy = bestBuy?.exchange === name;
+        const isBestSell = bestSell?.exchange === name;
+        const rowClass = `price-row${isBestBuy ? ' best-buy' : ''}${isBestSell ? ' best-sell' : ''}`;
+        
+        return `
+          <div class="${rowClass}">
+            <div class="exchange-name"><span class="exchange-icon">${exchangeIcons[name] || '📊'}</span>${name}</div>
+            <div class="price-value bid">${formatPrice(data.bid)}</div>
+            <div class="price-value ask">${formatPrice(data.ask)}</div>
+            <div class="price-value">${formatPrice(data.mid)}</div>
+            <div class="spread">${spread}%</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // WebSocket
+    let ws, reconnectAttempts = 0;
+    function connect() {
+      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${protocol}//${location.host}`);
+
+      ws.onopen = () => {
+        document.getElementById('statusDot').style.background = 'var(--accent-green)';
+        reconnectAttempts = 0;
+      };
+
+      ws.onmessage = e => updateUI(JSON.parse(e.data));
+
+      ws.onclose = () => {
+        document.getElementById('statusDot').style.background = 'var(--accent-red)';
+        document.getElementById('lastUpdate').textContent = 'Reconnecting...';
+        if (reconnectAttempts++ < 20) setTimeout(connect, 1000);
+      };
+    }
+
+    initCharts();
+    connect();
+  </script>
+</body>
+</html>
